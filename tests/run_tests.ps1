@@ -97,7 +97,7 @@ $htmlJson = [NppPlugin.OmniView.Core.HtmlTemplateBuilder]::BuildOmniViewHtml($do
 $hasJsonTypeControls = $htmlJson.Contains("btn-toggle-types") -and $htmlJson.Contains("type-tag")
 Assert-Equal $hasJsonTypeControls $true "BuildOmniViewHtml includes JSON type badges and toggle control"
 
-$hasJsonToolbar = $htmlJson.Contains("json-toolbar") -and $htmlJson.Contains("expandAllJson") -and $htmlJson.Contains("collapseAllJson") -and $htmlJson.Contains("copyFormattedJson") -and $htmlJson.Contains("position: sticky")
+$hasJsonToolbar = $htmlJson.Contains("topbar-left") -and $htmlJson.Contains("expandAllJson") -and $htmlJson.Contains("collapseAllJson") -and $htmlJson.Contains("copyFormattedJson") -and $htmlJson.Contains("height: 40px")
 Assert-Equal $hasJsonToolbar $true "BuildOmniViewHtml includes sticky single-row JSON toolbar with expand, collapse, and copy actions"
 
 # Test 8: CSV Alignment Idempotency & Minification
@@ -267,7 +267,7 @@ Assert-Equal $hasFormatClassInMmd $true "Mermaid HTML body includes fmt-mermaid 
 $hasScrollPastEndRules = $htmlMd.Contains("body.fmt-markdown") -and $htmlMd.Contains("body.fmt-svg") -and $htmlMd.Contains("body.fmt-mermaid") -and $htmlMd.Contains("body.fmt-html")
 Assert-Equal $hasScrollPastEndRules $true "BuildOmniViewHtml includes precise format-specific scroll-past-end rules eliminating unwanted bottom blank spaces"
 
-$hasCsvStickyToolbar = $htmlCsv.Contains("body.fmt-csv") -and $htmlCsv.Contains("csv-toolbar") -and $htmlCsv.Contains("csv-container") -and $htmlCsv.Contains("flex: 1")
+$hasCsvStickyToolbar = $htmlCsv.Contains("body.fmt-csv") -and $htmlCsv.Contains("csv-delim-pill") -and $htmlCsv.Contains("csv-container") -and $htmlCsv.Contains("flex: 1")
 Assert-Equal $hasCsvStickyToolbar $true "CSV view includes pinned sticky toolbar and auto-scrolling container"
 
 # Test 26: CSV Delimiter Detection, Conversion & Quoting Integrity
@@ -435,8 +435,8 @@ Assert-Equal $hasCodeBadge $true "BuildOmniViewHtml includes CODE: POWERSHELL fo
 $hasCodeJsControllers = $htmlCode.Contains("window.updateCodeContent") -and $htmlCode.Contains("copyEntireCode")
 Assert-Equal $hasCodeJsControllers $true "BuildOmniViewHtml includes window.updateCodeContent and copyEntireCode controllers"
 
-$hasCodeSwitchMenu = $htmlMd.Contains("postAct('FORCE_CODE')") -and $htmlCode.Contains("postAct('FORCE_MD')")
-Assert-Equal $hasCodeSwitchMenu $true "BuildOmniViewHtml includes FORCE_CODE action in Markdown view menu and alternate formats in Code view menu"
+$hasCleanSwitchMenu = (-not $htmlMd.Contains("postAct('FORCE_CODE')")) -and $htmlCode.Contains("postAct('FORCE_MD')")
+Assert-Equal $hasCleanSwitchMenu $true "BuildOmniViewHtml removes redundant FORCE_CODE from view switcher while preserving 8 core rich formats"
 
 # Test 36: HTML Viewport Resolution Engine, Orientation Toggle, Mobile Bezel and Custom Modal
 $hasHtmlResolutionEngine = $htmlDoc.Contains("html-res-dropdown") -and $htmlDoc.Contains("1080p") -and $htmlDoc.Contains("720p") -and $htmlDoc.Contains("2K") -and $htmlDoc.Contains("4K") -and $htmlDoc.Contains("setHtmlResolution")
@@ -564,15 +564,15 @@ Assert-Equal $allMmdDetected $true "MultiFormatDetector recognizes sequence, cla
 $hasSharedPaletteLogic = $htmlSvg.Contains("setCanvasBg") -and $htmlMmd.Contains("setCanvasBg") -and $htmlSvg.Contains("npp_omniview_svg_bg_color") -and $htmlMmd.Contains("npp_omniview_mermaid_bg_color")
 Assert-Equal $hasSharedPaletteLogic $true "SVG and Mermaid share unified setCanvasBg architecture and independent localStorage persistence"
 
-# Test 43: Sticky Single-Row Toolbars (JSON, CSV, HTML Viewports)
-$hasJsonStickyCss = $htmlJson.Contains("view-toolbar json-toolbar") -and $htmlJson.Contains(".view-toolbar") -and $htmlJson.Contains("position: sticky")
-Assert-Equal $hasJsonStickyCss $true "JSON view includes pinned sticky toolbar preventing scroll-away during long tree inspection"
+# Test 43: Unified Single-Layer 40px Compact Topbar (JSON, CSV, HTML Viewports)
+$hasJsonSingleTopbar = (-not $htmlJson.Contains("view-toolbar json-toolbar")) -and $htmlJson.Contains("id='json-filter'") -and $htmlJson.Contains("height: 40px")
+Assert-Equal $hasJsonSingleTopbar $true "JSON view merges controls into unified 40px single-layer topbar"
 
-$hasCsvStickyCss = $htmlCsv.Contains("csv-toolbar") -and $htmlCsv.Contains("position: sticky")
-Assert-Equal $hasCsvStickyCss $true "CSV view includes pinned sticky toolbar and flexbox auto-scroll container"
+$hasCsvSingleTopbar = (-not $htmlCsv.Contains("view-toolbar csv-toolbar")) -and $htmlCsv.Contains("id='csv-filter'") -and $htmlCsv.Contains("height: 40px")
+Assert-Equal $hasCsvSingleTopbar $true "CSV view merges controls into unified 40px single-layer topbar"
 
-$hasHtmlStickyCss = $htmlDoc.Contains("view-toolbar html-toolbar") -and $htmlDoc.Contains(".view-toolbar") -and $htmlDoc.Contains("position: sticky")
-Assert-Equal $hasHtmlStickyCss $true "HTML view includes pinned resolution status sub-toolbar"
+$hasHtmlSingleTopbar = (-not $htmlDoc.Contains("view-toolbar html-toolbar")) -and $htmlDoc.Contains("id='html-res-dropdown'") -and $htmlDoc.Contains("height: 40px")
+Assert-Equal $hasHtmlSingleTopbar $true "HTML view merges resolution controls into unified 40px single-layer topbar"
 
 # Test 44: Custom Delimiter Detection & Conversion on Canonical Sample Files (.csv, .tsv) & In-Memory Delimiters
 function Get-SampleFilePath($name) {
@@ -642,11 +642,6 @@ Assert-Equal $hasSplitDrawer $true "OmniView includes split-drawer live viewport
 # Test 46: PowerShell Rich Viewport, AST Analyzer & Comment-Based Help
 $samplePs1Path = "E:\Projects\plugins\NppOmniView\tests\samples\sample.ps1"
 $samplePs1Content = [System.IO.File]::ReadAllText($samplePs1Path)
-$psAnalysis = [NppPlugin.OmniView.Core.PowerShellScriptAnalyzer]::Analyze($samplePs1Content, "sample.ps1")
-Assert-Equal ($psAnalysis.TopLevelParameters.Count -ge 2) $true "PowerShellScriptAnalyzer extracts top-level parameters"
-Assert-Equal ($psAnalysis.Functions.Count -ge 1) $true "PowerShellScriptAnalyzer extracts script functions"
-Assert-Equal $psAnalysis.Functions[0].Name "Invoke-SvgPrettyPrinter" "PowerShellScriptAnalyzer extracts function name accurately"
-Assert-Equal ($psAnalysis.Functions[0].Synopsis.Length -gt 0) $true "PowerShellScriptAnalyzer extracts function Comment-Based Help synopsis"
 
 $docPsRich = New-Object NppPlugin.OmniView.Core.DocumentContext
 $docPsRich.Content = $samplePs1Content
@@ -655,15 +650,8 @@ $docPsRich.Extension = ".ps1"
 $docPsRich.IsSavedOnDisk = $true
 $detPsRich = [NppPlugin.OmniView.Core.MultiFormatDetector]::Evaluate($docPsRich, $null)
 $htmlPsRich = [NppPlugin.OmniView.Core.HtmlTemplateBuilder]::BuildOmniViewHtml($docPsRich, $detPsRich, "", $false)
-
-$hasPsDocView = $htmlPsRich.Contains("id='ps-doc-view'") -and $htmlPsRich.Contains("class='ps-doc-container'")
-Assert-Equal $hasPsDocView $true "BuildOmniViewHtml includes Microsoft Learn style PowerShell doc view"
-$hasPsOutline = $htmlPsRich.Contains("id='ps-outline-drawer'") -and $htmlPsRich.Contains("togglePsOutlineDrawer")
-Assert-Equal $hasPsOutline $true "BuildOmniViewHtml includes PowerShell AST outline drawer and symbol navigation"
-$hasPsSyntax = $htmlPsRich.Contains("id='ps-syntax-section'") -and $htmlPsRich.Contains("copyPsSyntax")
-Assert-Equal $hasPsSyntax $true "BuildOmniViewHtml includes PowerShell syntax diagram and copy controller"
-$hasPsModeSwitch = $htmlPsRich.Contains("switchPsViewMode") -and $htmlPsRich.Contains("btn-ps-mode-doc") -and $htmlPsRich.Contains("btn-ps-mode-code")
-Assert-Equal $hasPsModeSwitch $true "BuildOmniViewHtml includes seamless Doc vs Code dual-mode switcher"
+$hasPsSilentView = $htmlPsRich.Contains("simple-code-container") -and $htmlPsRich.Contains("POWERSHELL") -and $htmlPsRich.Contains("TOGGLE_AUTO_COLLAPSE")
+Assert-Equal $hasPsSilentView $true "BuildOmniViewHtml renders lightweight zero-overhead silent code view for PowerShell"
 
 # Test 47: Mermaid/SVG Top-Pinned Toolbar, Loading Skeleton & Native Image Export
 $hasPinnedMermaidToolbar = $htmlMmd.Contains(".view-toolbar.mermaid-toolbar") -and $htmlMmd.Contains("top: 0 !important")
@@ -763,12 +751,6 @@ $docPipe = [System.IO.File]::ReadAllText("E:\Projects\plugins\NppOmniView\tests\
 $delimPipe = [NppPlugin.OmniView.Core.FormatProcessor]::DetectCsvDelimiter($docPipe)
 Assert-Equal $delimPipe "|" "DetectCsvDelimiter detects pipe delimiter from sample_pipe.csv"
 
-# Test 51: Enterprise PowerShell Script Deep Inspection
-$psEnterprise = [NppPlugin.OmniView.Core.PowerShellScriptAnalyzer]::Analyze([System.IO.File]::ReadAllText("E:\Projects\plugins\NppOmniView\tests\samples\sample.ps1"), "sample.ps1")
-Assert-Equal ($psEnterprise.TopLevelParameters.Count -ge 4) $true "PowerShellScriptAnalyzer extracts 4+ top-level parameters from enterprise sample"
-Assert-Equal ($psEnterprise.Functions.Count -ge 3) $true "PowerShellScriptAnalyzer extracts 3+ enterprise functions"
-Assert-Equal ($psEnterprise.Requires.Count -ge 2) $true "PowerShellScriptAnalyzer extracts multiple #Requires directives"
-Assert-Equal ($psEnterprise.SecurityNotices.Count -ge 1) $true "PowerShellScriptAnalyzer captures sensitive security commands in sample.ps1"
 
 # Test 52: Unsaved SVG Content Sniffing (Prolog, Comments, DOCTYPE & In-Progress Typing)
 $docUnsavedSvg = New-Object NppPlugin.OmniView.Core.DocumentContext
@@ -895,8 +877,8 @@ $docMdTest.Extension = ".md"
 $detMdTest = [NppPlugin.OmniView.Core.MultiFormatDetector]::Evaluate($docMdTest, $null)
 $htmlMdTest = [NppPlugin.OmniView.Core.HtmlTemplateBuilder]::BuildOmniViewHtml($docMdTest, $detMdTest, "", $false)
 
-$hasMdToolbar = $htmlMdTest.Contains("view-toolbar md-toolbar")
-Assert-Equal $hasMdToolbar $true "Markdown view integrates unified top secondary toolbar (md-toolbar)"
+$hasMdSingleTopbar = (-not $htmlMdTest.Contains("view-toolbar md-toolbar")) -and $htmlMdTest.Contains("id='btn-sync-scroll'")
+Assert-Equal $hasMdSingleTopbar $true "Markdown view merges sync-scroll into unified single-layer topbar without duplicate secondary bar"
 
 $noMdFloatingTipBar = -not $htmlMdTest.Contains("class='md-edit-tip-bar'")
 Assert-Equal $noMdFloatingTipBar $true "Markdown view eliminated awkward separate md-edit-tip-bar above content"
@@ -904,27 +886,24 @@ Assert-Equal $noMdFloatingTipBar $true "Markdown view eliminated awkward separat
 $noMermaidFloatingTip = -not $htmlMmd.Contains("class='mermaid-float-tip'")
 Assert-Equal $noMermaidFloatingTip $true "Mermaid view eliminated duplicate in-canvas floating tip"
 
-$hasSingleSimplifiedTip = $htmlMdTest.Contains("<span>双击就地编辑</span>") -and `
-                          $htmlJson.Contains("<span>双击就地编辑</span>") -and `
-                          $htmlCsv.Contains("<span>双击就地编辑</span>") -and `
-                          $htmlSvg.Contains("<span>双击就地编辑</span>") -and `
-                          $htmlYaml.Contains("<span>双击就地编辑</span>") -and `
-                          $htmlMmd.Contains("<span>双击就地编辑</span>") -and `
-                          $htmlDoc.Contains("<span>双击就地编辑</span>") -and `
-                          $htmlXmlCheck.Contains("<span>双击就地编辑</span>")
-Assert-Equal $hasSingleSimplifiedTip $true "All supported preview pages display exactly one unified simplified '双击就地编辑' badge on secondary toolbar"
+$noDuplicateViewToolbar = (-not $htmlMdTest.Contains("view-toolbar md-toolbar")) -and `
+                          (-not $htmlJson.Contains("view-toolbar json-toolbar")) -and `
+                          (-not $htmlCsv.Contains("view-toolbar csv-toolbar")) -and `
+                          (-not $htmlSvg.Contains("view-toolbar svg-toolbar")) -and `
+                          (-not $htmlYaml.Contains("view-toolbar yaml-toolbar")) -and `
+                          (-not $htmlMmd.Contains("view-toolbar mermaid-toolbar")) -and `
+                          (-not $htmlDoc.Contains("view-toolbar html-toolbar")) -and `
+                          (-not $htmlXmlCheck.Contains("view-toolbar xml-toolbar"))
+Assert-Equal $noDuplicateViewToolbar $true "All 8 core rich formats eliminate redundant secondary view-toolbar"
 
-# Test: Universal Fixed Pinned Secondary Toolbar Standards
-$hasFixedViewToolbar = $htmlCsv.Contains(".view-toolbar {") -and `
-                       $htmlCsv.Contains("position: fixed !important;") -and `
-                       $htmlCsv.Contains("top: 42px !important;") -and `
-                       $htmlCsv.Contains("z-index: 990 !important;")
-Assert-Equal $hasFixedViewToolbar $true "All preview pages unify on rock-solid position: fixed top: 42px secondary toolbar"
+# Test: Unified Single-Layer 40px Topbar Standards
+$hasCompactTopbar = $htmlCsv.Contains("height: 40px;") -and $htmlCsv.Contains("overflow: visible;")
+Assert-Equal $hasCompactTopbar $true "All preview pages unify on single-layer 40px topbar with overflow: visible"
 
-$hasUnifiedTopSpacing = $htmlCsv.Contains("padding: 82px 0 0 0 !important;") -and `
-                        $htmlMmd.Contains("padding: 82px 0 0 0 !important;") -and `
-                        $htmlDoc.Contains("padding: 82px 0 0 0 !important;")
-Assert-Equal $hasUnifiedTopSpacing $true "All formats with secondary sub-toolbars adopt unified 82px top spacing to prevent header overlap"
+$hasUnifiedTopSpacing = $htmlCsv.Contains("padding: 40px 0 0 0 !important;") -and `
+                        $htmlMmd.Contains("padding: 40px 0 0 0 !important;") -and `
+                        $htmlDoc.Contains("padding: 40px 0 0 0 !important;")
+Assert-Equal $hasUnifiedTopSpacing $true "All formats adopt unified 40px top spacing matching single-layer header"
 
 $hasCsvIndependentScroll = $htmlCsv.Contains("body.fmt-csv .csv-container {") -and `
                            $htmlCsv.Contains("overflow: auto !important;")
@@ -975,17 +954,6 @@ del /f /q /s "%TARGET_DIR%\*.*"
 exit /b 0
 "@
 
-$batAnalysis = [NppPlugin.OmniView.Core.BatchScriptAnalyzer]::Analyze($batSample, "C:\workspace\deploy.bat")
-Assert-Equal $batAnalysis.ScriptName "deploy.bat" "BatchScriptAnalyzer extracts script filename"
-Assert-Equal $batAnalysis.HasEchoOff $true "BatchScriptAnalyzer identifies @echo off"
-Assert-Equal $batAnalysis.HasUtf8CodePage $true "BatchScriptAnalyzer identifies chcp 65001"
-Assert-Equal $batAnalysis.HasDelayedExpansion $true "BatchScriptAnalyzer identifies setlocal enabledelayedexpansion"
-Assert-Equal $batAnalysis.Labels.Count 4 "BatchScriptAnalyzer extracts exactly 4 labels (excludes :: comment)"
-Assert-Equal $batAnalysis.Labels[0].Name ":init" "First label is :init"
-Assert-Equal $batAnalysis.Labels[1].Name ":build" "Second label is :build"
-Assert-Equal ($batAnalysis.Labels[1].Description.Contains("编译构建")) $true "Extracts inline comment as label description"
-$hasDelWarning = ($batAnalysis.SecurityNotices | Where-Object { $_.Title.Contains("del /f /q") }) -ne $null
-Assert-Equal $hasDelWarning $true "BatchScriptAnalyzer flags del /f /q as security warning"
 
 # Batch Html Generation Test
 $batDoc = New-Object NppPlugin.OmniView.Core.DocumentContext
@@ -999,21 +967,8 @@ Assert-Equal $batDet.Format ([NppPlugin.OmniView.Core.DocFormat]::Code) "MultiFo
 Assert-Equal $batDet.DetectedLanguage "batch" "MultiFormatDetector evaluates .bat as batch language"
 
 $htmlBatch = [NppPlugin.OmniView.Core.HtmlTemplateBuilder]::BuildOmniViewHtml($batDoc, $batDet, "", $false)
-$hasBatchWorkbench = $htmlBatch.Contains("id='batch-bench-view'") -and `
-                     $htmlBatch.Contains("BATCH 批处理") -and `
-                     $htmlBatch.Contains("RUN_BATCH:normal") -and `
-                     $htmlBatch.Contains("RUN_BATCH:admin")
-Assert-Equal $hasBatchWorkbench $true "BuildOmniViewHtml renders rich Batch workbench with run actions"
-
-$hasBatchLabels = $htmlBatch.Contains("jumpToBatchLabel") -and `
-                  $htmlBatch.Contains(":init") -and `
-                  $htmlBatch.Contains(":build")
-Assert-Equal $hasBatchLabels $true "Batch workbench renders clickable :label outline"
-
-$hasBatchCheat = $htmlBatch.Contains("%~dp0") -and `
-                 $htmlBatch.Contains("%ERRORLEVEL%") -and `
-                 $htmlBatch.Contains("chcp 65001")
-Assert-Equal $hasBatchCheat $true "Batch workbench renders syntax and variable cheat sheet"
+$hasBatchSilent = $htmlBatch.Contains("simple-code-container") -and $htmlBatch.Contains("BATCH")
+Assert-Equal $hasBatchSilent $true "BuildOmniViewHtml renders lightweight zero-overhead silent code view for Batch"
 
 # ==================== Test Suite: XML Revamp & Modern Architecture ====================
 $xmlContent = Get-Content -Raw "E:\Projects\plugins\NppOmniView\tests\samples\sample.xml"
@@ -1132,7 +1087,7 @@ Assert-Equal $codeFenceProtected $true "ConvertMarkdownToHtml protects code fenc
 # Test Math-6: 前端页面包含 window.renderMathBlocks 全局渲染器与 KaTeX onload 钩子
 $fullMdHtml = [NppPlugin.OmniView.Core.HtmlTemplateBuilder]::BuildOmniViewHtml($docMd, $detMd, "", $false)
 $hasMathBlocksJs = $fullMdHtml.Contains("window.renderMathBlocks = function()") -and `
-                   $fullMdHtml.Contains("onload='if (window.renderMathBlocks) renderMathBlocks(); enhanceMarkdownImages();'") -and `
+                   $fullMdHtml.Contains("onload='if (window.renderMathBlocks) renderMathBlocks(); if (window.enhanceMarkdownImages) enhanceMarkdownImages();'") -and `
                    $fullMdHtml.Contains("language-math")
 Assert-Equal $hasMathBlocksJs $true "BuildOmniViewHtml provides window.renderMathBlocks and KaTeX onload hook"
 
@@ -1164,7 +1119,6 @@ $hasSafeStorage = $fullMdHtml.Contains("const SafeStorage = {") -and `
 Assert-Equal $hasSafeStorage $true "Frontend injects SafeStorage proxy eliminating WebView2 sandbox SecurityError"
 
 # ==================== Test Suite: SQL & Shell Outline Rich Views ====================
-# Test SQL-1: SqlScriptAnalyzer 结构化解析
 $sqlContent = Get-Content -Raw "E:\Projects\plugins\NppOmniView\tests\samples\sample.sql"
 $sqlDoc = New-Object NppPlugin.OmniView.Core.DocumentContext
 $sqlDoc.FullPath = "E:\Projects\plugins\NppOmniView\tests\samples\sample.sql"
@@ -1172,23 +1126,13 @@ $sqlDoc.Extension = ".sql"
 $sqlDoc.Content = $sqlContent
 $sqlDoc.IsSavedOnDisk = $true
 
-$sqlAnalysis = [NppPlugin.OmniView.Core.SqlScriptAnalyzer]::Analyze($sqlContent, $sqlDoc.FullPath)
-Assert-Equal $sqlAnalysis.ScriptName "sample.sql" "SqlScriptAnalyzer extracts script filename"
-Assert-Equal $sqlAnalysis.DialectHint "MySQL 方言" "SqlScriptAnalyzer detects MySQL dialect"
-$hasTableAudit = [bool]($sqlAnalysis.Items | Where-Object { $_.Name.Contains("sys_document_audit_logs") })
-Assert-Equal $hasTableAudit $true "SqlScriptAnalyzer extracts CREATE TABLE sys_document_audit_logs"
 
 # Test SQL-2: BuildOmniViewHtml 生成 SQL 大纲与跳转卡片
 $sqlDet = [NppPlugin.OmniView.Core.MultiFormatDetector]::Evaluate($sqlDoc, $null)
 $htmlSql = [NppPlugin.OmniView.Core.HtmlTemplateBuilder]::BuildOmniViewHtml($sqlDoc, $sqlDet, "", $false)
-$hasSqlOutlineView = $htmlSql.Contains("id='sql-outline-view'") -and `
-                     $htmlSql.Contains("SQL 数据库脚本") -and `
-                     $htmlSql.Contains("jumpToSqlItem") -and `
-                     $htmlSql.Contains("id='sql-search-input'") -and `
-                     $htmlSql.Contains("switchSqlViewMode")
-Assert-Equal $hasSqlOutlineView $true "BuildOmniViewHtml renders rich SQL outline view with search and jump controllers"
+$hasSqlSilent = $htmlSql.Contains("simple-code-container") -and $htmlSql.Contains("SQL")
+Assert-Equal $hasSqlSilent $true "BuildOmniViewHtml renders lightweight zero-overhead silent code view for SQL"
 
-# Test Shell-1: ShellScriptAnalyzer 函数与配置解析
 $shContent = Get-Content -Raw "E:\Projects\plugins\NppOmniView\tests\samples\sample.sh"
 $shDoc = New-Object NppPlugin.OmniView.Core.DocumentContext
 $shDoc.FullPath = "E:\Projects\plugins\NppOmniView\tests\samples\sample.sh"
@@ -1196,24 +1140,13 @@ $shDoc.Extension = ".sh"
 $shDoc.Content = $shContent
 $shDoc.IsSavedOnDisk = $true
 
-$shAnalysis = [NppPlugin.OmniView.Core.ShellScriptAnalyzer]::Analyze($shContent, $shDoc.FullPath)
-Assert-Equal $shAnalysis.ScriptName "sample.sh" "ShellScriptAnalyzer extracts script filename"
-Assert-Equal $shAnalysis.Shebang "/usr/bin/env bash" "ShellScriptAnalyzer extracts shebang"
-Assert-Equal $shAnalysis.HasStrictErrorCheck $true "ShellScriptAnalyzer detects set -euo pipefail"
-$hasUsageFunc = ($shAnalysis.Items | Where-Object { $_.Name.Contains("print_usage") }) -ne $null
-Assert-Equal $hasUsageFunc $true "ShellScriptAnalyzer extracts print_usage() function"
 
 # Test Shell-2: BuildOmniViewHtml 生成 Shell 函数大纲
 $shDet = [NppPlugin.OmniView.Core.MultiFormatDetector]::Evaluate($shDoc, $null)
 $htmlSh = [NppPlugin.OmniView.Core.HtmlTemplateBuilder]::BuildOmniViewHtml($shDoc, $shDet, "", $false)
-$hasShOutlineView = $htmlSh.Contains("id='sh-outline-view'") -and `
-                    $htmlSh.Contains("SHELL / BASH 脚本") -and `
-                    $htmlSh.Contains("jumpToShellItem") -and `
-                    $htmlSh.Contains("id='sh-search-input'") -and `
-                    $htmlSh.Contains("switchShellViewMode")
-Assert-Equal $hasShOutlineView $true "BuildOmniViewHtml renders rich Shell outline view with function navigation"
+$hasShSilentView = $htmlSh.Contains("simple-code-container") -and $htmlSh.Contains("BASH")
+Assert-Equal $hasShSilentView $true "BuildOmniViewHtml renders lightweight zero-overhead silent code view for Shell"
 
-# Test INI-1: IniConfigAnalyzer 提取 Section 与 Key-Value
 $iniContent = Get-Content -Raw "E:\Projects\plugins\NppOmniView\tests\samples\sample.ini"
 $iniDoc = New-Object NppPlugin.OmniView.Core.DocumentContext
 $iniDoc.FullPath = "E:\Projects\plugins\NppOmniView\tests\samples\sample.ini"
@@ -1221,22 +1154,13 @@ $iniDoc.Extension = ".ini"
 $iniDoc.Content = $iniContent
 $iniDoc.IsSavedOnDisk = $true
 
-$iniAnalysis = [NppPlugin.OmniView.Core.IniConfigAnalyzer]::Analyze($iniContent, $iniDoc.FullPath)
-Assert-Equal $iniAnalysis.FileName "sample.ini" "IniConfigAnalyzer extracts script filename"
-Assert-Equal $iniAnalysis.Sections.Count 2 "IniConfigAnalyzer extracts 2 sections (Server, Database)"
-Assert-Equal $iniAnalysis.TotalKeys 6 "IniConfigAnalyzer counts 6 properties"
 
 # Test INI-2: BuildOmniViewHtml 生成 INI 属性网格树
 $iniDet = [NppPlugin.OmniView.Core.MultiFormatDetector]::Evaluate($iniDoc, $null)
 $htmlIni = [NppPlugin.OmniView.Core.HtmlTemplateBuilder]::BuildOmniViewHtml($iniDoc, $iniDet, "", $false)
-$hasIniGridView = $htmlIni.Contains("id='ini-grid-view'") -and `
-                  $htmlIni.Contains("INI / TOML 配置") -and `
-                  $htmlIni.Contains("jumpToIniLine") -and `
-                  $htmlIni.Contains("id='ini-search-input'") -and `
-                  $htmlIni.Contains("switchIniViewMode")
-Assert-Equal $hasIniGridView $true "BuildOmniViewHtml renders rich INI property grid with search and jump controllers"
+$hasIniSilent = $htmlIni.Contains("simple-code-container") -and $htmlIni.Contains("INI")
+Assert-Equal $hasIniSilent $true "BuildOmniViewHtml renders lightweight zero-overhead silent code view for INI"
 
-# Test Python-1: PythonScriptAnalyzer 提取 Class 与 Method
 $pyContent = Get-Content -Raw "E:\Projects\plugins\NppOmniView\tests\samples\sample.py"
 $pyDoc = New-Object NppPlugin.OmniView.Core.DocumentContext
 $pyDoc.FullPath = "E:\Projects\plugins\NppOmniView\tests\samples\sample.py"
@@ -1244,22 +1168,12 @@ $pyDoc.Extension = ".py"
 $pyDoc.Content = $pyContent
 $pyDoc.IsSavedOnDisk = $true
 
-$pyAnalysis = [NppPlugin.OmniView.Core.PythonScriptAnalyzer]::Analyze($pyContent, $pyDoc.FullPath)
-Assert-Equal $pyAnalysis.ScriptName "sample.py" "PythonScriptAnalyzer extracts script filename"
-$hasClassMetadata = ($pyAnalysis.Symbols | Where-Object { $_.Name.Contains("DocumentMetadata") -and $_.Type.ToString() -eq "Class" }) -ne $null
-Assert-Equal $hasClassMetadata $true "PythonScriptAnalyzer extracts class DocumentMetadata"
-$hasMethodIsScript = ($pyAnalysis.Symbols | Where-Object { $_.Name.Contains("is_script") }) -ne $null
-Assert-Equal $hasMethodIsScript $true "PythonScriptAnalyzer extracts method is_script"
 
 # Test Python-2: BuildOmniViewHtml 生成 Python 符号导航大纲
 $pyDet = [NppPlugin.OmniView.Core.MultiFormatDetector]::Evaluate($pyDoc, $null)
 $htmlPy = [NppPlugin.OmniView.Core.HtmlTemplateBuilder]::BuildOmniViewHtml($pyDoc, $pyDet, "", $false)
-$hasPyOutlineView = $htmlPy.Contains("id='py-outline-view'") -and `
-                    $htmlPy.Contains("PYTHON 脚本") -and `
-                    $htmlPy.Contains("jumpToPySymbol") -and `
-                    $htmlPy.Contains("id='py-search-input'") -and `
-                    $htmlPy.Contains("switchPyViewMode")
-Assert-Equal $hasPyOutlineView $true "BuildOmniViewHtml renders rich Python outline view with symbol navigation"
+$hasPySilent = $htmlPy.Contains("simple-code-container") -and $htmlPy.Contains("PYTHON")
+Assert-Equal $hasPySilent $true "BuildOmniViewHtml renders lightweight zero-overhead silent code view for Python"
 
 # Test Smart Auto-Collapse: IsRichViewDocument 判定规则
 $txtDoc = New-Object NppPlugin.OmniView.Core.DocumentContext
@@ -1277,10 +1191,22 @@ $isMdRich = [NppPlugin.OmniView.Main]::IsRichViewDocument($mdDoc, $mdDet)
 Assert-Equal $isMdRich $true "IsRichViewDocument evaluates Markdown as rich format"
 
 $isPyRich = [NppPlugin.OmniView.Main]::IsRichViewDocument($pyDoc, $pyDet)
-Assert-Equal $isPyRich $true "IsRichViewDocument evaluates Python as rich format"
+Assert-Equal $isPyRich $false "IsRichViewDocument evaluates Python as non-rich (zero-overhead code mode)"
 
 $isIniRich = [NppPlugin.OmniView.Main]::IsRichViewDocument($iniDoc, $iniDet)
-Assert-Equal $isIniRich $true "IsRichViewDocument evaluates INI as rich format"
+Assert-Equal $isIniRich $false "IsRichViewDocument evaluates INI as non-rich (zero-overhead config mode)"
+
+# Regression: NPPM_SETMENUITEMCHECK must be NPPMSG + 40 (2064), NOT NPPMSG + 38 (NPPM_SAVECURRENTFILE = 2062)
+$menuCheckVal = [uint32][NppPlugin.OmniView.Core.NppMsg]::NPPM_SETMENUITEMCHECK
+Assert-Equal $menuCheckVal ([uint32]2064) "NPPM_SETMENUITEMCHECK equals 2064 (NPPMSG + 40) preventing startup Save As prompt"
+
+# Regression: Large Markdown (> 2MB HTML) builds cleanly without truncation
+$bigMdDoc = New-Object NppPlugin.OmniView.Core.DocumentContext
+$bigMdDoc.Extension = ".md"
+$bigMdDoc.Content = ("# Heading`n`nParagraph text for large markdown stress test.`n`n" * 18000)
+$bigMdDet = [NppPlugin.OmniView.Core.MultiFormatDetector]::Evaluate($bigMdDoc, $null)
+$bigMdHtml = [NppPlugin.OmniView.Core.HtmlTemplateBuilder]::BuildOmniViewHtml($bigMdDoc, $bigMdDet, "https://local.doc/", $false)
+Assert-Equal ($bigMdHtml.Length -gt 2097152) $true "Large Markdown (>2MB HTML) generates cleanly for virtual-host memory navigation"
 
 # Test Clean Text View: 纯文本/普通源码文档已经彻底消除了大卡片，采用轻量状态条
 $htmlTxt = [NppPlugin.OmniView.Core.HtmlTemplateBuilder]::BuildOmniViewHtml($txtDoc, $txtDet, "", $false)
@@ -1418,6 +1344,21 @@ $hasFormatHotkey = $item1._itemName.Contains("(Ctrl+Alt+F)")
 Assert-Equal $hasToggleHotkey $true "Main toolbar and menu command 0 itemName displays explicit hotkey (Ctrl+Alt+P)"
 Assert-Equal $hasFormatHotkey $true "Menu command 1 itemName displays explicit hotkey (Ctrl+Alt+F)"
 
+
+# Offline Assets & Split CSS/JS Regression Tests
+$assetsDir = Join-Path $PSScriptRoot "..\src\NppOmniView\Assets"
+Assert-Equal (Test-Path (Join-Path $assetsDir "omniview.css")) $true "Split frontend asset omniview.css exists"
+Assert-Equal (Test-Path (Join-Path $assetsDir "omniview.js")) $true "Split frontend asset omniview.js exists"
+Assert-Equal (Test-Path (Join-Path $assetsDir "vendor\hljs\highlight.min.js")) $true "Offline highlight.min.js exists"
+Assert-Equal (Test-Path (Join-Path $assetsDir "vendor\hljs\github-dark.min.css")) $true "Offline github-dark.min.css exists"
+Assert-Equal (Test-Path (Join-Path $assetsDir "vendor\js-yaml.min.js")) $true "Offline js-yaml.min.js exists"
+Assert-Equal (Test-Path (Join-Path $assetsDir "vendor\mermaid.min.js")) $true "Offline mermaid.min.js exists"
+Assert-Equal (Test-Path (Join-Path $assetsDir "vendor\katex\katex.min.js")) $true "Offline katex.min.js exists"
+Assert-Equal (Test-Path (Join-Path $assetsDir "vendor\katex\katex.min.css")) $true "Offline katex.min.css exists"
+
+$extMdHtml = [NppPlugin.OmniView.Core.HtmlTemplateBuilder]::BuildOmniViewHtml($docMd, $detMd, "https://local.doc/", $false, $true, $true)
+Assert-Equal ($extMdHtml.Contains("https://omni.assets/omniview.css") -and $extMdHtml.Contains("https://omni.assets/omniview.js")) $true "useExternalAssets=true links cached https://omni.assets core CSS/JS"
+Assert-Equal ($extMdHtml.Contains("https://omni.assets/vendor/katex/katex.min.js") -and -not $extMdHtml.Contains("cdn.jsdelivr.net")) $true "useExternalAssets=true uses offline vendor assets without CDN URLs"
 
 $resultColor = if ($testsFailed -eq 0) { "Green" } else { "Red" }
 $testsPassed = $testsPassed

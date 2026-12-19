@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -14,23 +15,28 @@ namespace NppPlugin.OmniView.Core
         public string Content { get; set; }
         public int Length { get; set; }
         public bool IsLargeFile { get; set; }
+        public int FastHash { get; set; }
     }
 
     public static class BufferReader
     {
         public const int MaxLivePreviewBytes = 5 * 1024 * 1024; // 5 MB threshold
         public static bool IsFormatting { get; private set; } = false;
+        private static readonly char[] PathSepChars = { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
+        [ThreadStatic] private static StringBuilder _pathBuilder;
 
         public static unsafe DocumentContext GetCurrentDocument()
         {
             IntPtr curScintilla = PluginBase.GetCurrentScintilla();
 
-            StringBuilder pathBuilder = new StringBuilder(Win32.MAX_PATH);
+            StringBuilder pathBuilder = _pathBuilder ?? (_pathBuilder = new StringBuilder(Win32.MAX_PATH));
+            pathBuilder.Clear();
             Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_GETFULLCURRENTPATH, Win32.MAX_PATH, pathBuilder);
             string fullPath = pathBuilder.ToString();
 
             IntPtr bufferId = Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_GETCURRENTBUFFERID, 0, 0);
-            bool isSaved = !string.IsNullOrWhiteSpace(fullPath) && File.Exists(fullPath);
+            bool hasPathSep = !string.IsNullOrWhiteSpace(fullPath) && fullPath.IndexOfAny(PathSepChars) >= 0;
+            bool isSaved = hasPathSep && File.Exists(fullPath);
             string ext = isSaved ? Path.GetExtension(fullPath).ToLowerInvariant() : string.Empty;
 
             int length = (int)Win32.SendMessage(curScintilla, (uint)SciMsg.SCI_GETLENGTH, 0, 0);
@@ -43,17 +49,24 @@ namespace NppPlugin.OmniView.Core
                 // 严禁使用 SCI_GETCHARACTERPOINTER，因为其仅返回 Gap Buffer 前半段，若用户编辑过会导致文本截断与内存冲突。
                 // 对于超大文件仅读取前 512KB 进行预览，避免在 LOH (大对象堆) 中分配过大数组。
                 int readBytes = isLarge ? Math.Min(length, 512 * 1024) : length;
-                byte[] buffer = new byte[readBytes + 1];
-                fixed (byte* pBuf = buffer)
+                byte[] buffer = ArrayPool<byte>.Shared.Rent(readBytes + 1);
+                try
                 {
-                    Win32.SendMessage(curScintilla, (uint)SciMsg.SCI_GETTEXT, readBytes + 1, (IntPtr)pBuf);
+                    fixed (byte* pBuf = buffer)
+                    {
+                        Win32.SendMessage(curScintilla, (uint)SciMsg.SCI_GETTEXT, readBytes + 1, (IntPtr)pBuf);
+                    }
+
+                    // 探测 Scintilla 代码页编码 (SC_CP_UTF8 = 65001)
+                    int codePage = (int)Win32.SendMessage(curScintilla, (uint)SciMsg.SCI_GETCODEPAGE, 0, 0);
+                    Encoding enc = (codePage == 65001 || codePage == 0) ? Encoding.UTF8 : Encoding.Default;
+
+                    content = enc.GetString(buffer, 0, readBytes);
                 }
-
-                // 探测 Scintilla 代码页编码 (SC_CP_UTF8 = 65001)
-                int codePage = (int)Win32.SendMessage(curScintilla, (uint)SciMsg.SCI_GETCODEPAGE, 0, 0);
-                Encoding enc = (codePage == 65001 || codePage == 0) ? Encoding.UTF8 : Encoding.Default;
-
-                content = enc.GetString(buffer, 0, readBytes);
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
             }
 
             return new DocumentContext
@@ -64,7 +77,8 @@ namespace NppPlugin.OmniView.Core
                 IsSavedOnDisk = isSaved,
                 Content = content,
                 Length = length,
-                IsLargeFile = isLarge
+                IsLargeFile = isLarge,
+                FastHash = ComputeFastHash(content)
             };
         }
 
@@ -75,7 +89,10 @@ namespace NppPlugin.OmniView.Core
 
             int codePage = (int)Win32.SendMessage(curScintilla, (uint)SciMsg.SCI_GETCODEPAGE, 0, 0);
             Encoding enc = (codePage == 65001 || codePage == 0) ? Encoding.UTF8 : Encoding.Default;
-            byte[] bytes = enc.GetBytes(newContent ?? string.Empty);
+            string safeContent = newContent ?? string.Empty;
+            int maxBytes = enc.GetMaxByteCount(safeContent.Length);
+            byte[] pooledBytes = maxBytes > 0 ? ArrayPool<byte>.Shared.Rent(maxBytes) : Array.Empty<byte>();
+            int byteCount = safeContent.Length > 0 ? enc.GetBytes(safeContent, 0, safeContent.Length, pooledBytes, 0) : 0;
 
             int caretPos = (int)Win32.SendMessage(curScintilla, (uint)SciMsg.SCI_GETCURRENTPOS, 0, 0);
             int firstLine = (int)Win32.SendMessage(curScintilla, (uint)SciMsg.SCI_GETFIRSTVISIBLELINE, 0, 0);
@@ -85,16 +102,16 @@ namespace NppPlugin.OmniView.Core
             try
             {
                 Win32.SendMessage(curScintilla, (uint)SciMsg.SCI_CLEARALL, 0, 0);
-                if (bytes.Length > 0)
+                if (byteCount > 0)
                 {
-                    fixed (byte* pBytes = bytes)
+                    fixed (byte* pBytes = pooledBytes)
                     {
-                        Win32.SendMessage(curScintilla, (uint)SciMsg.SCI_ADDTEXT, bytes.Length, (IntPtr)pBytes);
+                        Win32.SendMessage(curScintilla, (uint)SciMsg.SCI_ADDTEXT, byteCount, (IntPtr)pBytes);
                     }
                 }
 
                 // Restore caret and viewport
-                int newLen = bytes.Length;
+                int newLen = byteCount;
                 int targetCaret = Math.Min(caretPos, newLen);
                 Win32.SendMessage(curScintilla, (uint)SciMsg.SCI_SETSEL, targetCaret, targetCaret);
                 Win32.SendMessage(curScintilla, (uint)SciMsg.SCI_SETFIRSTVISIBLELINE, firstLine, 0);
@@ -108,6 +125,37 @@ namespace NppPlugin.OmniView.Core
             {
                 Win32.SendMessage(curScintilla, (uint)SciMsg.SCI_ENDUNDOACTION, 0, 0);
                 IsFormatting = false;
+                if (pooledBytes.Length > 0) ArrayPool<byte>.Shared.Return(pooledBytes);
+            }
+        }
+
+        /// <summary>
+        /// O(1) 抽样 FNV-1a 内容指纹，用于跳过重复渲染与 WebView2 IPC
+        /// </summary>
+        public static int ComputeFastHash(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            unchecked
+            {
+                int len = text.Length;
+                int hash = (int)2166136261 ^ len;
+                if (len <= 2048)
+                {
+                    for (int i = 0; i < len; i++)
+                        hash = (hash ^ text[i]) * 16777619;
+                }
+                else
+                {
+                    // 采样首部 512 + 中部 512 + 尾部 512 + 等距步进，兼顾大文件极速与高敏感度
+                    for (int i = 0; i < 512; i++) hash = (hash ^ text[i]) * 16777619;
+                    int mid = (len >> 1) - 256;
+                    for (int i = 0; i < 512; i++) hash = (hash ^ text[mid + i]) * 16777619;
+                    int tail = len - 512;
+                    for (int i = 0; i < 512; i++) hash = (hash ^ text[tail + i]) * 16777619;
+                    int step = Math.Max(1, len / 128);
+                    for (int i = 0; i < len; i += step) hash = (hash ^ text[i]) * 16777619;
+                }
+                return hash;
             }
         }
 

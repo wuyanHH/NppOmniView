@@ -16,7 +16,7 @@ namespace NppPlugin.OmniView
         /// <summary>
         /// NppOmniView 官方正式发布版本号 (符合语义化版本 SemVer 规范与 nppPluginList 标准)
         /// </summary>
-        public const string PluginVersion = "1.1.2";
+        public const string PluginVersion = "1.1.3";
 
         private static PreviewDockForm _previewForm = null;
         private static Timer _debounceTimer;
@@ -29,10 +29,24 @@ namespace NppPlugin.OmniView
         private static NppFuncItemDelegate _autoCollapseDelegate;
         private static NppFuncItemDelegate _aboutDelegate;
         private static IntPtr _ptrTbIcons = IntPtr.Zero;
+        private static IntPtr _ptrSkToggle = IntPtr.Zero;
+        private static IntPtr _ptrSkFormat = IntPtr.Zero;
+        private static IntPtr _ptrTbData = IntPtr.Zero;
         private static bool _resolverRegistered = false;
         private static bool _autoCollapseEnabled = true;
         private static bool _autoCollapsedByPlugin = false;
         private static bool _userExplicitlyClosed = false;
+        private static bool _typingPendingNotified = false;
+        private static readonly System.Web.Script.Serialization.JavaScriptSerializer SharedSerializer = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+
+        private static void FreeUnmanagedPtr(ref IntPtr ptr)
+        {
+            if (ptr != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(ptr);
+                ptr = IntPtr.Zero;
+            }
+        }
 
         private static string GetConfigFilePath()
         {
@@ -91,9 +105,15 @@ namespace NppPlugin.OmniView
 
         private static void UpdateMenuCheckState()
         {
-            if (PluginBase.nppData._nppHandle != IntPtr.Zero)
+            if (PluginBase.nppData._nppHandle != IntPtr.Zero && _ptrFuncItems != IntPtr.Zero)
             {
-                Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_SETMENUITEMCHECK, 2, _autoCollapseEnabled ? 1 : 0);
+                int itemSize = Marshal.SizeOf(typeof(FuncItem));
+                FuncItem autoCollapseItem = (FuncItem)Marshal.PtrToStructure(
+                    new IntPtr(_ptrFuncItems.ToInt64() + itemSize * 2), typeof(FuncItem));
+                if (autoCollapseItem._cmdID != 0)
+                {
+                    Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_SETMENUITEMCHECK, autoCollapseItem._cmdID, _autoCollapseEnabled ? 1 : 0);
+                }
             }
         }
 
@@ -144,12 +164,12 @@ namespace NppPlugin.OmniView
                 _aboutDelegate = ShowAboutDialog;
 
                 ShortcutKey skToggle = new ShortcutKey { _isCtrl = 1, _isAlt = 1, _isShift = 0, _key = (byte)Keys.P };
-                IntPtr ptrSkToggle = Marshal.AllocHGlobal(Marshal.SizeOf(skToggle));
-                Marshal.StructureToPtr(skToggle, ptrSkToggle, false);
+                _ptrSkToggle = Marshal.AllocHGlobal(Marshal.SizeOf(skToggle));
+                Marshal.StructureToPtr(skToggle, _ptrSkToggle, false);
 
                 ShortcutKey skFormat = new ShortcutKey { _isCtrl = 1, _isAlt = 1, _isShift = 0, _key = (byte)Keys.F };
-                IntPtr ptrSkFormat = Marshal.AllocHGlobal(Marshal.SizeOf(skFormat));
-                Marshal.StructureToPtr(skFormat, ptrSkFormat, false);
+                _ptrSkFormat = Marshal.AllocHGlobal(Marshal.SizeOf(skFormat));
+                Marshal.StructureToPtr(skFormat, _ptrSkFormat, false);
 
                 FuncItem item0 = new FuncItem
                 {
@@ -157,7 +177,7 @@ namespace NppPlugin.OmniView
                     _pFunc = Marshal.GetFunctionPointerForDelegate(_toggleDelegate),
                     _cmdID = 0,
                     _init2Check = false,
-                    _pShKey = ptrSkToggle
+                    _pShKey = _ptrSkToggle
                 };
 
                 FuncItem item1 = new FuncItem
@@ -166,7 +186,7 @@ namespace NppPlugin.OmniView
                     _pFunc = Marshal.GetFunctionPointerForDelegate(_formatDelegate),
                     _cmdID = 1,
                     _init2Check = false,
-                    _pShKey = ptrSkFormat
+                    _pShKey = _ptrSkFormat
                 };
 
                 FuncItem item2 = new FuncItem
@@ -228,6 +248,11 @@ namespace NppPlugin.OmniView
                 _debounceTimer = null;
                 _previewForm?.Dispose();
                 _previewForm = null;
+                FreeUnmanagedPtr(ref _ptrTbData);
+                FreeUnmanagedPtr(ref _ptrTbIcons);
+                FreeUnmanagedPtr(ref _ptrSkToggle);
+                FreeUnmanagedPtr(ref _ptrSkFormat);
+                FreeUnmanagedPtr(ref _ptrFuncItems);
                 return;
             }
 
@@ -237,9 +262,9 @@ namespace NppPlugin.OmniView
             if (code == (uint)NppMsg.NPPN_BUFFERACTIVATED || code == (uint)NppMsg.NPPN_FILESAVED)
             {
                 DocumentContext doc = BufferReader.GetCurrentDocument();
+                DetectionResult det = MultiFormatDetector.Evaluate(doc, _forcedOverrides);
                 if (_autoCollapseEnabled)
                 {
-                    DetectionResult det = MultiFormatDetector.Evaluate(doc, _forcedOverrides);
                     bool isRich = IsRichViewDocument(doc, det);
 
                     if (!isRich)
@@ -268,8 +293,7 @@ namespace NppPlugin.OmniView
 
                 if (_previewForm == null || !_previewForm.Visible) return;
 
-                _previewForm?.NotifyLoadingStarted("正在读取并加载文档视图...");
-                RefreshPreview();
+                RefreshPreview(doc, det);
                 return;
             }
 
@@ -279,7 +303,11 @@ namespace NppPlugin.OmniView
             {
                 if ((notification.ModificationType & 0x03) != 0)
                 {
-                    _previewForm?.NotifyTypingPending();
+                    if (!_typingPendingNotified)
+                    {
+                        _typingPendingNotified = true;
+                        _previewForm?.NotifyTypingPending();
+                    }
                     _debounceTimer?.Stop();
                     _debounceTimer?.Start();
                 }
@@ -355,9 +383,10 @@ namespace NppPlugin.OmniView
                     pszModuleName = PluginName + ".dll"
                 };
 
-                IntPtr ptrTb = Marshal.AllocHGlobal(Marshal.SizeOf(tbData));
-                Marshal.StructureToPtr(tbData, ptrTb, false);
-                Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_DMMREGASDCKDLG, 0, ptrTb);
+                if (_ptrTbData == IntPtr.Zero)
+                    _ptrTbData = Marshal.AllocHGlobal(Marshal.SizeOf(tbData));
+                Marshal.StructureToPtr(tbData, _ptrTbData, false);
+                Win32.SendMessage(PluginBase.nppData._nppHandle, (uint)NppMsg.NPPM_DMMREGASDCKDLG, 0, _ptrTbData);
                 RefreshPreview();
             }
             else
@@ -393,7 +422,7 @@ namespace NppPlugin.OmniView
 
             if (_previewForm != null && _previewForm.Visible)
             {
-                _previewForm.ExecuteScript("if(window.showToast) window.showToast('" + tip.Replace("'", "\\'") + "');");
+                _previewForm.ExecuteScript("if(window.syncAutoCollapseState) window.syncAutoCollapseState(" + (_autoCollapseEnabled ? "true" : "false") + "); if(window.showToast) window.showToast('" + tip.Replace("'", "\\'") + "');");
             }
 
             DocumentContext doc = BufferReader.GetCurrentDocument();
@@ -448,27 +477,7 @@ namespace NppPlugin.OmniView
                 return true;
             }
 
-            // 2. 具备结构化大纲与可视化分析的代码类型
-            if (det.Format == DocFormat.Code)
-            {
-                string lang = !string.IsNullOrEmpty(det.DetectedLanguage) ? det.DetectedLanguage : MultiFormatDetector.GetLanguageForExtension(doc.Extension);
-                if (lang.Equals("powershell", StringComparison.OrdinalIgnoreCase) ||
-                    lang.Equals("batch", StringComparison.OrdinalIgnoreCase) ||
-                    lang.Equals("sql", StringComparison.OrdinalIgnoreCase) ||
-                    lang.Equals("bash", StringComparison.OrdinalIgnoreCase) ||
-                    lang.Equals("shell", StringComparison.OrdinalIgnoreCase) ||
-                    lang.Equals("sh", StringComparison.OrdinalIgnoreCase) ||
-                    lang.Equals("zsh", StringComparison.OrdinalIgnoreCase) ||
-                    lang.Equals("python", StringComparison.OrdinalIgnoreCase) ||
-                    lang.Equals("ini", StringComparison.OrdinalIgnoreCase) ||
-                    lang.Equals("toml", StringComparison.OrdinalIgnoreCase) ||
-                    lang.Equals("cfg", StringComparison.OrdinalIgnoreCase) ||
-                    lang.Equals("conf", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-
+            // 其余源码与纯文本均交由 Notepad++ 原生高亮处理，保持零开销静默/自动收折
             return false;
         }
 
@@ -516,7 +525,7 @@ namespace NppPlugin.OmniView
                                   "• 交互特性: 0ms 击键即时反馈、双向就地编辑、暗黑模式零闪烁、跨格式清洗转换\r\n\r\n" +
                                   "【开源规范】\r\n" +
                                   "• 开源协议: Apache License 2.0\r\n" +
-                                  "• 项目主页: https://github.com/npp-plugins/NppOmniView\r\n\r\n" +
+                                  "• 项目主页: https://github.com/wuyanHH/NppOmniView\r\n\r\n" +
                                   "Copyright © 2026 NppOmniView Contributors. All rights reserved.";
 
             MessageBox.Show(aboutMessage, $"关于 {PluginName} v{PluginVersion}", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -664,8 +673,7 @@ namespace NppPlugin.OmniView
                 string jsonPayload = action.Substring("EXPORT_IMAGE:".Length);
                 try
                 {
-                    var serializer = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-                    var dict = serializer.Deserialize<Dictionary<string, object>>(jsonPayload);
+                    var dict = SharedSerializer.Deserialize<Dictionary<string, object>>(jsonPayload);
                     string filename = (dict != null && dict.ContainsKey("filename")) ? dict["filename"]?.ToString() : "mermaid_diagram.png";
                     string dataUrl = (dict != null && dict.ContainsKey("data")) ? dict["data"]?.ToString() : "";
 
@@ -777,10 +785,19 @@ namespace NppPlugin.OmniView
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void RefreshPreview()
         {
+            _typingPendingNotified = false;
             if (_previewForm == null || !_previewForm.Visible) return;
             DocumentContext doc = BufferReader.GetCurrentDocument();
             DetectionResult det = MultiFormatDetector.Evaluate(doc, _forcedOverrides);
-            _previewForm.RenderDocument(doc, det);
+            _previewForm.RenderDocument(doc, det, _autoCollapseEnabled);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RefreshPreview(DocumentContext doc, DetectionResult det)
+        {
+            _typingPendingNotified = false;
+            if (_previewForm == null || !_previewForm.Visible) return;
+            _previewForm.RenderDocument(doc, det, _autoCollapseEnabled);
         }
     }
 }

@@ -1,0 +1,11 @@
+gitGraph
+    commit id: "init" tag: "v1.0.0"
+    commit id: "webview2-dock"
+    branch feat/offline-assets
+    checkout feat/offline-assets
+    commit id: "extract-css-js"
+    commit id: "bundle-katex-mermaid-hljs"
+    commit id: "omni-assets-vhost"
+    checkout main
+    merge feat/offline-assets id: "merge-offline" tag: "v1.1.2"
+    commit id: "polish-csv-svg-tests"

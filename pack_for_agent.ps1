@@ -69,6 +69,17 @@ if (Test-Path $assetsDir) {
     }
 }
 
+# Copy extracted frontend Assets and offline vendor libraries
+$pluginAssetsDir = Join-Path $net48Dir "Assets"
+if (-not (Test-Path $pluginAssetsDir)) {
+    $pluginAssetsDir = Join-Path $root "src\NppOmniView\Assets"
+}
+if (Test-Path $pluginAssetsDir) {
+    $targetAssets = Join-Path $distDir "Assets"
+    if (-not (Test-Path $targetAssets)) { New-Item -ItemType Directory -Path $targetAssets -Force | Out-Null }
+    Copy-Item (Join-Path $pluginAssetsDir "*") -Destination $targetAssets -Recurse -Force
+}
+
 # Copy sample suite and test assets
 $sampleDir = Join-Path $root "tests\samples"
 if (Test-Path $sampleDir) {

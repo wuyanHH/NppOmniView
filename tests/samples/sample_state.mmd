@@ -1,0 +1,11 @@
+stateDiagram-v2
+    [*] --> Idle: 打开标签页
+    Idle --> TypingPending: SCN_MODIFIED (0ms 雷达反馈)
+    TypingPending --> Parsing: 280ms 防抖结束
+    Parsing --> RichPreview: 识别为富格式 (MD/JSON/CSV/SVG/YAML/MMD/HTML/XML)
+    Parsing --> SilentMode: 识别为纯文本 / 代码
+    SilentMode --> Collapsed: 开启自动收折
+    RichPreview --> InPlaceEdit: 双击节点 / 按 F2
+    InPlaceEdit --> Synced: Ctrl+S / Enter 保存写回 (Undo 事务)
+    Synced --> RichPreview
+    Collapsed --> [*]

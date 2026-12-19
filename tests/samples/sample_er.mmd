@@ -1,0 +1,27 @@
+erDiagram
+    DOCUMENT ||--o{ PARSER_TASK : "triggers"
+    DOCUMENT {
+        string file_path PK
+        string format_type
+        int byte_size
+        boolean is_unsaved
+    }
+    PARSER_TASK ||--|| RENDER_OUTPUT : "produces"
+    PARSER_TASK {
+        int task_id PK
+        int debounce_ms
+        string status
+        datetime started_at
+    }
+    RENDER_OUTPUT {
+        string mode PK
+        string virtual_host
+        boolean uses_offline_vendor
+        int render_ms
+    }
+    USER ||--o{ DOCUMENT : "edits"
+    USER {
+        string name
+        boolean dark_mode
+        boolean auto_collapse
+    }

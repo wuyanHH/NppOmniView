@@ -20,6 +20,15 @@ namespace NppPlugin.OmniView.Forms
         private static readonly JavaScriptSerializer Serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         private int _lastSyncedLine = -1;
         private DateTime _lastSyncTime = DateTime.MinValue;
+        private string _previewCacheFolder = null;
+        private long _previewRenderSeq = 0;
+        private const int MaxNavigateToStringBytes = 1500 * 1024;
+        private const int MaxInlineScriptChars = 380 * 1024;
+        private IntPtr _lastBufferId = IntPtr.Zero;
+        private int _lastContentHash = 0;
+        private int _lastContentLength = -1;
+        private bool _lastDarkMode = false;
+        private bool _lastSavedState = false;
 
         // ==================== 全屏展示状态与停靠父句柄追踪 ====================
         private bool _isFullScreen = false;
@@ -62,6 +71,18 @@ namespace NppPlugin.OmniView.Forms
                 await _webView.EnsureCoreWebView2Async(env);
                 _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
 
+                // 为超大文档(>1.5MB)建立独立的本地缓存虚拟主机，绕过 WebView2 NavigateToString 2MB 限制，同时避免与 local.doc 冲突
+                _previewCacheFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NppOmniView", "preview_cache");
+                if (!Directory.Exists(_previewCacheFolder)) Directory.CreateDirectory(_previewCacheFolder);
+                _webView.CoreWebView2.SetVirtualHostNameToFolderMapping("omni.preview", _previewCacheFolder, CoreWebView2HostResourceAccessKind.Allow);
+
+                // 为静态前端资源与离线第三方库建立虚拟主机映射，启用浏览器缓存并彻底摆脱 CDN 依赖
+                string assetsFolder = HtmlTemplateBuilder.ResolveAssetsDirectory();
+                if (!string.IsNullOrEmpty(assetsFolder) && Directory.Exists(assetsFolder))
+                {
+                    _webView.CoreWebView2.SetVirtualHostNameToFolderMapping("omni.assets", assetsFolder, CoreWebView2HostResourceAccessKind.Allow);
+                }
+
                 // 注册 WebResourceRequestedFilter 拦截所有 https://local.doc/* 本地资源请求，强制注入 CORS 响应头与 MIME 类型
                 _webView.CoreWebView2.AddWebResourceRequestedFilter("https://local.doc/*", CoreWebView2WebResourceContext.All);
                 _webView.CoreWebView2.WebResourceRequested += (s, args) =>
@@ -101,8 +122,12 @@ namespace NppPlugin.OmniView.Forms
                             }
                             else
                             {
-                                filePath = Path.Combine(targetFolder, rel);
-                                if (!File.Exists(filePath))
+                                string candidate = Path.Combine(targetFolder, rel);
+                                if (IsPathWithinDirectory(candidate, targetFolder) && File.Exists(candidate))
+                                {
+                                    filePath = candidate;
+                                }
+                                if (string.IsNullOrEmpty(filePath))
                                 {
                                     try
                                     {
@@ -110,18 +135,19 @@ namespace NppPlugin.OmniView.Forms
                                         if (parentDir != null && parentDir.Exists)
                                         {
                                             string pPath = Path.Combine(parentDir.FullName, rel);
-                                            if (File.Exists(pPath)) filePath = pPath;
+                                            if (IsPathWithinDirectory(pPath, parentDir.FullName) && File.Exists(pPath)) filePath = pPath;
                                         }
                                     }
                                     catch { }
                                 }
-                                if (!File.Exists(filePath))
+                                if (string.IsNullOrEmpty(filePath))
                                 {
                                     try
                                     {
                                         string pluginDir = Path.GetDirectoryName(typeof(PreviewDockForm).Assembly.Location);
-                                        string fallback = Path.Combine(pluginDir, "samples", rel);
-                                        if (File.Exists(fallback)) filePath = fallback;
+                                        string samplesDir = Path.Combine(pluginDir, "samples");
+                                        string fallback = Path.Combine(samplesDir, rel);
+                                        if (IsPathWithinDirectory(fallback, samplesDir) && File.Exists(fallback)) filePath = fallback;
                                     }
                                     catch { }
                                 }
@@ -147,13 +173,22 @@ namespace NppPlugin.OmniView.Forms
                                     case ".xml": mime = "application/xml"; break;
                                 }
 
-                                var fs = File.OpenRead(filePath);
-                                args.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(
-                                    fs,
-                                    200,
-                                    "OK",
-                                    "Content-Type: " + mime + "\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nCache-Control: no-cache\r\n"
-                                );
+                                FileStream fs = null;
+                                try
+                                {
+                                    fs = File.OpenRead(filePath);
+                                    args.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(
+                                        fs,
+                                        200,
+                                        "OK",
+                                        "Content-Type: " + mime + "\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\nCache-Control: no-cache\r\n"
+                                    );
+                                    fs = null;
+                                }
+                                finally
+                                {
+                                    fs?.Dispose();
+                                }
                             }
                         }
                     }
@@ -166,7 +201,9 @@ namespace NppPlugin.OmniView.Forms
                     if (e.Uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                         e.Uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (!e.Uri.StartsWith("https://local.doc/", StringComparison.OrdinalIgnoreCase))
+                        if (!e.Uri.StartsWith("https://local.doc/", StringComparison.OrdinalIgnoreCase) &&
+                            !e.Uri.StartsWith("https://omni.preview/", StringComparison.OrdinalIgnoreCase) &&
+                            !e.Uri.StartsWith("https://omni.assets/", StringComparison.OrdinalIgnoreCase))
                         {
                             e.Cancel = true;
                             try { Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true }); } catch { }
@@ -188,11 +225,33 @@ namespace NppPlugin.OmniView.Forms
             }
         }
 
-        public void RenderDocument(DocumentContext doc, DetectionResult det)
+        public void RenderDocument(DocumentContext doc, DetectionResult det, bool autoCollapseEnabled = true)
         {
-            if (!_isWebViewReady) { _pendingRenderAction = () => RenderDocument(doc, det); return; }
+            if (!_isWebViewReady) { _pendingRenderAction = () => RenderDocument(doc, det, autoCollapseEnabled); return; }
 
             bool isDarkMode = PluginBase.IsDarkModeEnabled();
+            int contentHash = doc.FastHash != 0 ? doc.FastHash : BufferReader.ComputeFastHash(doc.Content);
+            if (_lastRenderedFormat == det.Format &&
+                _lastBufferId == doc.BufferId &&
+                _lastContentLength == doc.Length &&
+                _lastContentHash == contentHash &&
+                _lastDarkMode == isDarkMode &&
+                _lastSavedState == doc.IsSavedOnDisk &&
+                _previewRenderSeq > 0)
+            {
+                _webView.CoreWebView2?.ExecuteScriptAsync("if(window.finishLoader) window.finishLoader();");
+                return;
+            }
+            if (_lastBufferId != doc.BufferId)
+            {
+                _lastSyncedLine = -1;
+            }
+            _lastBufferId = doc.BufferId;
+            _lastContentLength = doc.Length;
+            _lastContentHash = contentHash;
+            _lastDarkMode = isDarkMode;
+            _lastSavedState = doc.IsSavedOnDisk;
+
             string statusTag = doc.IsSavedOnDisk ? "已保存" : "未保存缓冲区";
             string badgeText = det.Format.ToString().ToUpperInvariant() + " | " + statusTag;
 
@@ -233,8 +292,11 @@ namespace NppPlugin.OmniView.Forms
             }
 
             // Zero-flicker Incremental DOM Update
-            // If format hasn't changed and is recognized, update inner container directly without destroying DOM/scroll
-            if (_lastRenderedFormat == det.Format && det.Format != DocFormat.Unknown)
+            // If format hasn't changed, is recognized, and payload is within safe ExecuteScriptAsync size, update inner container directly
+            bool canIncrementalUpdate = _lastRenderedFormat == det.Format
+                && det.Format != DocFormat.Unknown
+                && (doc.Content == null || doc.Content.Length <= MaxInlineScriptChars);
+            if (canIncrementalUpdate)
             {
                 if (det.Format == DocFormat.Markdown)
                 {
@@ -319,10 +381,76 @@ namespace NppPlugin.OmniView.Forms
                 }
             }
 
-            // Full document build (format changed or initial load)
-            _lastRenderedFormat = det.Format;
-            string html = HtmlTemplateBuilder.BuildOmniViewHtml(doc, det, baseHref, isDarkMode);
-            _webView.NavigateToString(html);
+            // Full document build (format changed, initial load, or large document)
+            // Use virtual-host memory stream navigation instead of NavigateToString to bypass WebView2's 2MB hard limit
+            try
+            {
+                if (_isWebViewReady)
+                {
+                    // 切换文档/格式前立即用与主题一致的过渡遮罩覆盖旧画面，避免闪现旧预览再突变
+                    _webView.CoreWebView2?.ExecuteScriptAsync("if(window.prepareDocumentTransition) window.prepareDocumentTransition();");
+                }
+                _lastRenderedFormat = det.Format;
+                string html = HtmlTemplateBuilder.BuildOmniViewHtml(doc, det, baseHref, isDarkMode, autoCollapseEnabled, useExternalAssets: true);
+                NavigateHtmlSafely(html);
+            }
+            catch (Exception ex)
+            {
+                _lastRenderedFormat = DocFormat.Unknown;
+                string safeMsg = System.Net.WebUtility.HtmlEncode(ex.Message ?? "未知渲染异常");
+                string fallbackHtml = "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='utf-8'></head>" +
+                    "<body style='font-family:Segoe UI,sans-serif;padding:24px;background:" + (isDarkMode ? "#1e1e1e;color:#e5e7eb" : "#ffffff;color:#1f2937") + "'>" +
+                    "<h3 style='margin-top:0'>文档预览加载失败</h3><p>" + safeMsg + "</p></body></html>";
+                NavigateHtmlSafely(fallbackHtml);
+            }
+        }
+
+        private static bool IsPathWithinDirectory(string candidatePath, string baseDir)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(candidatePath) || string.IsNullOrEmpty(baseDir)) return false;
+                string fullBase = Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string fullCandidate = Path.GetFullPath(candidatePath);
+                return fullCandidate.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void NavigateHtmlSafely(string html)
+        {
+            string safeHtml = html ?? string.Empty;
+            long seq = System.Threading.Interlocked.Increment(ref _previewRenderSeq);
+            int byteCount = System.Text.Encoding.UTF8.GetByteCount(safeHtml);
+
+            // 常规文档与未保存缓冲区(<1.5MB)：直接内存加载，零磁盘依赖，避免 ERR_FILE_NOT_FOUND
+            if (byteCount < MaxNavigateToStringBytes)
+            {
+                _webView.NavigateToString(safeHtml);
+                return;
+            }
+
+            // 超大文档(>=1.5MB)：写入独立缓存目录双缓冲文件并通过 omni.preview 虚拟主机加载，彻底绕过 2MB 限制
+            try
+            {
+                if (string.IsNullOrEmpty(_previewCacheFolder))
+                {
+                    _previewCacheFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NppOmniView", "preview_cache");
+                }
+                if (!Directory.Exists(_previewCacheFolder)) Directory.CreateDirectory(_previewCacheFolder);
+
+                string fileName = "preview_" + (seq & 1) + ".html";
+                string cachePath = Path.Combine(_previewCacheFolder, fileName);
+                File.WriteAllText(cachePath, safeHtml, new System.Text.UTF8Encoding(false));
+                _webView.CoreWebView2.Navigate("https://omni.preview/" + fileName + "?v=" + seq);
+            }
+            catch
+            {
+                _webView.NavigateToString(safeHtml);
+            }
         }
 
         public void NotifyTypingPending()

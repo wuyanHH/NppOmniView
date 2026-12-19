@@ -71,6 +71,11 @@ namespace NppPlugin.OmniView.Core
         private static readonly Regex RxJsonKey = new Regex(@"\""[^\""\\]*\""\s*:", RegexOptions.Compiled);
         private static readonly Regex RxYamlKey = new Regex(@"^\s*([a-zA-Z0-9_\-\.\$]+)\s*:\s*(\S.*)?$", RegexOptions.Compiled);
         private static readonly Regex RxMermaidKeyword = new Regex(@"^(flowchart|graph|sequenceDiagram|classDiagram|stateDiagram|erDiagram|gantt|pie|gitGraph|mindmap|timeline|quadrantChart|c4Context)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex RxCSharpHint = new Regex(@"^(using\s+System|namespace\s+\w+|public\s+class\s+\w+)", RegexOptions.Multiline | RegexOptions.Compiled);
+        private static readonly Regex RxPythonHint = new Regex(@"^(import\s+\w+|from\s+\w+\s+import|def\s+\w+\s*\(|class\s+\w+\s*:)", RegexOptions.Multiline | RegexOptions.Compiled);
+        private static readonly Regex RxJsHint = new Regex(@"^(import\s+.*?from\s+['""]|const\s+\w+\s*=|function\s+\w+\s*\(|export\s+(default|const|function))", RegexOptions.Multiline | RegexOptions.Compiled);
+        private static readonly Regex RxMdTableSep = new Regex(@"\|[\s:\-\|]+\|", RegexOptions.Compiled);
+        private static readonly Regex RxXmlRootTag = new Regex(@"^<([a-zA-Z0-9_\-\:]+)[\s\/>]", RegexOptions.Compiled);
 
         public static DetectionResult Evaluate(DocumentContext doc, Dictionary<IntPtr, DocFormat> forcedOverrides)
         {
@@ -186,17 +191,17 @@ namespace NppPlugin.OmniView.Core
                 detectedLang = "powershell";
                 return true;
             }
-            if (Regex.IsMatch(sample, @"^(using\s+System|namespace\s+\w+|public\s+class\s+\w+)", RegexOptions.Multiline))
+            if (RxCSharpHint.IsMatch(sample))
             {
                 detectedLang = "csharp";
                 return true;
             }
-            if (Regex.IsMatch(sample, @"^(import\s+\w+|from\s+\w+\s+import|def\s+\w+\s*\(|class\s+\w+\s*:)", RegexOptions.Multiline))
+            if (RxPythonHint.IsMatch(sample))
             {
                 detectedLang = "python";
                 return true;
             }
-            if (Regex.IsMatch(sample, @"^(import\s+.*?from\s+['""]|const\s+\w+\s*=|function\s+\w+\s*\(|export\s+(default|const|function))", RegexOptions.Multiline))
+            if (RxJsHint.IsMatch(sample))
             {
                 detectedLang = "javascript";
                 return true;
@@ -206,21 +211,24 @@ namespace NppPlugin.OmniView.Core
 
         private static bool IsLikelyYaml(string sample)
         {
-            string[] lines = sample.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
-            if (lines.Length < 2) return false;
-
-            if (lines[0].Trim() == "---") return true;
-
+            if (string.IsNullOrWhiteSpace(sample)) return false;
+            int nonEmptyCount = 0;
             int keyCount = 0;
-            int checkLines = Math.Min(lines.Length, 12);
-            for (int i = 0; i < checkLines; i++)
+            using (var reader = new System.IO.StringReader(sample))
             {
-                string trimmed = lines[i].TrimStart();
-                if (string.IsNullOrWhiteSpace(trimmed) || trimmed.StartsWith("#")) continue;
-                if (trimmed.StartsWith("<") || trimmed.StartsWith("|") || trimmed.StartsWith("{")) return false;
-                if (RxYamlKey.IsMatch(lines[i])) keyCount++;
+                string line;
+                while ((line = reader.ReadLine()) != null && nonEmptyCount < 12)
+                {
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    string trimmed = line.TrimStart();
+                    if (nonEmptyCount == 0 && trimmed.TrimEnd() == "---") return true;
+                    nonEmptyCount++;
+                    if (trimmed.StartsWith("#")) continue;
+                    if (trimmed.StartsWith("<") || trimmed.StartsWith("|") || trimmed.StartsWith("{")) return false;
+                    if (RxYamlKey.IsMatch(line)) keyCount++;
+                }
             }
-            return keyCount >= 2;
+            return nonEmptyCount >= 2 && keyCount >= 2;
         }
 
         private static bool IsLikelyCsv(string sample)
@@ -241,7 +249,7 @@ namespace NppPlugin.OmniView.Core
                 // 排除 Markdown 表格 (以 | 起始且包含对齐虚线)
                 if (delim == '|' && (sample.Contains("---") || sample.TrimStart().StartsWith("|")))
                 {
-                    if (Regex.IsMatch(sample, @"\|[\s:\-\|]+\|")) continue;
+                    if (RxMdTableSep.IsMatch(sample)) continue;
                 }
 
                 // 检查前多行记录的列数一致性
@@ -367,7 +375,7 @@ namespace NppPlugin.OmniView.Core
             }
 
             // 5. 提取第一个 XML 根标签名，判断文中是否有对应的闭合标签 </tag>
-            var match = Regex.Match(rootCandidate, @"^<([a-zA-Z0-9_\-\:]+)[\s\/>]");
+            var match = RxXmlRootTag.Match(rootCandidate);
             if (match.Success)
             {
                 string tagName = match.Groups[1].Value;

@@ -41,6 +41,8 @@ namespace NppPlugin.OmniView.Core
         private const string BlockTokenPrefix = "OMNI_MATH_BLOCK_TOKEN_";
         private const string InlineTokenPrefix = "OMNI_MATH_INLINE_TOKEN_";
         private const string TokenSuffix = "_END";
+        private static readonly Regex RxBlockTokenParagraph = new Regex(@"<p(?<attrs>[^>]*)>\s*(?<token>OMNI_MATH_BLOCK_TOKEN_\d+_END)\s*</p>", RegexOptions.Singleline | RegexOptions.Compiled);
+        private static readonly Regex RxClassAttr = new Regex(@"class=""([^""]*)""", RegexOptions.Compiled);
 
         /// <summary>
         /// 预处理 Markdown 源码中的数学公式，将其替换为隔离令牌并精确保持源文本行号对齐
@@ -253,45 +255,50 @@ namespace NppPlugin.OmniView.Core
 
             string result = html;
 
+            var blockMap = new Dictionary<string, string>(items.Count, StringComparer.Ordinal);
             foreach (var item in items)
             {
-                string encoded = WebUtility.HtmlEncode((item.Content ?? string.Empty).Trim());
-
                 if (item.IsBlock)
                 {
-                    string token = BlockTokenPrefix + item.Id + TokenSuffix;
-                    // 正则匹配被 <p ...> 包裹的单行块级令牌，提取行号 id="pragma-line-X" 等现有属性
-                    var pRegex = new Regex(@"<p(?<attrs>[^>]*)>\s*" + Regex.Escape(token) + @"\s*</p>", RegexOptions.Singleline);
+                    blockMap[BlockTokenPrefix + item.Id + TokenSuffix] = WebUtility.HtmlEncode((item.Content ?? string.Empty).Trim());
+                }
+            }
 
-                    if (pRegex.IsMatch(result))
-                    {
-                        result = pRegex.Replace(result, m =>
-                        {
-                            string attrs = m.Groups["attrs"].Value;
-                            if (attrs.IndexOf("class=\"", StringComparison.OrdinalIgnoreCase) >= 0)
-                            {
-                                attrs = Regex.Replace(attrs, @"class=""([^""]*)""", "class=\"math $1\"");
-                            }
-                            else
-                            {
-                                attrs = " class=\"math\"" + attrs;
-                            }
+            if (blockMap.Count > 0)
+            {
+                var matchedTokens = new HashSet<string>(StringComparer.Ordinal);
+                result = RxBlockTokenParagraph.Replace(result, m =>
+                {
+                    string token = m.Groups["token"].Value;
+                    if (!blockMap.TryGetValue(token, out string encoded))
+                        return m.Value;
 
-                            return "<div" + attrs + ">\n\\[\n" + encoded + "\n\\]\n</div>";
-                        });
-                    }
+                    matchedTokens.Add(token);
+                    string attrs = m.Groups["attrs"].Value;
+                    if (attrs.IndexOf("class=\"", StringComparison.OrdinalIgnoreCase) >= 0)
+                        attrs = RxClassAttr.Replace(attrs, "class=\"math $1\"");
                     else
+                        attrs = " class=\"math\"" + attrs;
+
+                    return "<div" + attrs + ">\n\\[\n" + encoded + "\n\\]\n</div>";
+                });
+
+                foreach (var kv in blockMap)
+                {
+                    if (!matchedTokens.Contains(kv.Key))
                     {
-                        // 兜底：未被独立 <p> 标签包裹的情况 (如紧凑列表项内部)
-                        string fallbackBlock = "<div class=\"math\">\n\\[\n" + encoded + "\n\\]\n</div>";
-                        result = result.Replace(token, fallbackBlock);
+                        result = result.Replace(kv.Key, "<div class=\"math\">\n\\[\n" + kv.Value + "\n\\]\n</div>");
                     }
                 }
-                else
+            }
+
+            foreach (var item in items)
+            {
+                if (!item.IsBlock)
                 {
                     string token = InlineTokenPrefix + item.Id + TokenSuffix;
-                    string inlineHtml = "<span class=\"math\">\\(" + encoded + "\\)</span>";
-                    result = result.Replace(token, inlineHtml);
+                    string encoded = WebUtility.HtmlEncode((item.Content ?? string.Empty).Trim());
+                    result = result.Replace(token, "<span class=\"math\">\\(" + encoded + "\\)</span>");
                 }
             }
 

@@ -4,6 +4,35 @@
 
 ---
 
+## [1.1.3] - 2026-12-19
+
+### 🚀 架构解耦与完全离线化 (Split Assets & Offline Bundling)
+- **前端资源从 C# 中彻底拆分**：将原本内嵌在 `HtmlTemplateBuilder.cs` 中的 CSS（3,545 行）与 JS（5,781 行）抽离为单一真源 `src/NppOmniView/Assets/omniview.css` 与 `omniview.js`，`HtmlTemplateBuilder.cs` 精简至约 1,200 行纯 C#。
+- **第三方渲染库全量离线内置**（`src/NppOmniView/Assets/vendor/`）：
+  - `highlight.js` 11.9.0（亮/暗主题 `github.min.css` / `github-dark.min.css`，自动跟随 Notepad++ 深浅色模式）
+  - `js-yaml` 4.1.0
+  - `mermaid` 10.9.1
+  - `katex` 0.16.11（含全部 20 个 `.woff2` 字体，已剔除 `.woff`/`.ttf` 回退避免 WebView2 控制台 404）
+- **双模式加载与缓存**：运行时通过 `https://omni.assets/` 虚拟主机映射直接加载本地静态资源并启用 WebView2 缓存；`BuildOmniViewHtml` 新增可选参数 `useExternalAssets`（默认 `false`），单元测试零破坏兼容。
+- **打包脚本同步更新**：`NppOmniView.csproj` 自动拷贝 `Assets/**/*` 至输出目录，`pack_for_agent.ps1` 自动将 `Assets/` 同步打包至 `dist/NppOmniView/Assets/`。
+
+### ✨ 体验与交互优化 (UX & In-Place Editing Polish)
+- **Mermaid 全 7 种图表支持双击就地编辑**：补齐 `sequenceDiagram`、`classDiagram`、`erDiagram`、`stateDiagram-v2`、`pie`、`gitGraph` 与 `.edgeLabel` 的选择器覆盖，升级为自适应视口钳制编辑卡片（`.svg-inline-editor-wrap`），并将全局正则替换改为单处精准替换，避免误伤同名节点 ID。
+- **SVG 双击编辑浮层升级**：修复原定高 `<input>` 内容截断与越界问题，支持长文本/换行自动切换 `<textarea>`、视口边界自动钳制、`保存`/`取消` 按钮及 `&`/`<`/`>` XML 实体转义安全写回。
+- **CSV 编辑模式优化**：加宽编辑态行号列并将垃圾桶删除按钮与行号改为左右并排（不再遮挡行号）；在表格 `<tfoot>` 底部新增全宽虚线「在末尾添加新行」按钮，点击后自动滚动并聚焦新行首格。
+- **数据类型徽章状态动态展示**：JSON 与 YAML 下拉菜单中的「切换数据类型徽章」右侧标签由固定「显示」改为动态显示 `已显示` / `已隐藏`，并增加弱化态样式 `.is-off`。
+- **消除切换预览时闪现旧画面**：新增 `window.prepareDocumentTransition()` 与 `.omni-global-loading.instant-cover`，在 `PreviewDockForm.cs` 切换文档/格式前 0 延迟覆盖与主题一致的过渡遮罩，渲染完成后平滑淡出。
+
+### ⚡ 性能、安全与稳定性 (Performance, Security & Cleanup)
+- **移除冗余死代码**：删除 6 个已弃用的 `*ScriptAnalyzer` / `*ConfigAnalyzer` 文件（共 1,876 行）及相关死 CSS/JS 控制器，保留轻量零开销代码/纯文本静默视图。
+- **安全与内存管理**：`PreviewDockForm.cs` 新增 `IsPathWithinDirectory` 防御 `../` 路径穿越并在异常路径安全释放 `FileStream`；`Main.cs` 在 `NPPN_SHUTDOWN` 时完整释放全部 5 处 `Marshal.AllocHGlobal` 非托管内存。
+- **热路径性能优化**：`MarkdownMathProcessor.cs` 与 `MultiFormatDetector.cs` 预编译正则并消除逐项/大数组分配；`BufferReader.cs` 复用 `[ThreadStatic] StringBuilder` 并跳过未保存标签页的 `File.Exists` 检查；前端 `DOMContentLoaded` 改为按 `fmt-*` 类名按需初始化，HTML `resize` 监听新增格式守卫与 60ms 防抖。
+
+### 🧪 文档与测试套件升级 (Docs & Tests)
+- 全面更新 `README.md`、`AI_AGENT_SPEC.md`、`CONTRIBUTING.md`、`tests/TEST_SPEC.md`，对齐当前解耦离线架构与 **249 项** 测试断言。
+- 扩充 `tests/samples/` 至 **25 个** 样本文件：充实 `sample.ini`，新增 `sample.bat`、`sample.txt`、`sample_er.mmd`、`sample_state.mmd`、`sample_pie.mmd`、`sample_git.mmd`，并修复 `sample_semicolon.csv` 被误存为逗号分隔的问题。
+- 更新 `tests/run_tests.ps1`：同步 `Test Math-6` 带守卫的 KaTeX `onload` 断言，将 10 条离线资源与 `useExternalAssets=true` 回归测试移至汇总前执行。
+
 ## [1.1.2] - 2026-10-21
 
 ### 💎 Shell / SQL / Python 脚本大纲体验重构与排版提升 (Script Outline Polish & Redesign)
