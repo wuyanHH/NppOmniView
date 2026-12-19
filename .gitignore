@@ -38,6 +38,14 @@ $RECYCLE.BIN/
 # 本地 Agent / 临时任务与诊断目录
 .agents/
 
+# PowerShell / 沙箱环境自动生成的缓存目录
+Microsoft/
+
+# 本地编辑器备份与根目录临时压缩包
+*.bak
+*.orig
+/*.zip
+
 # 发布归档二进制大文件防污染 (遵循 universal-release 规范)
 release/**/*.zip
 release/**/*.tar.gz
